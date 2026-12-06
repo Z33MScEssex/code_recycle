@@ -24,6 +24,7 @@ from detect_secrets.settings import transient_settings  # run the scanner with a
 SECRET_NAMES = GitIgnoreSpec.from_lines([
     ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
     ".netrc", ".pypirc", ".npmrc", "credentials.json", "*.keystore", "*.jks",
+    "*.env", ".envrc", "secrets.toml", "secrets.yaml", "secrets.yml", "secrets.json",  # added 2026-12-06
 ])
 
 # Step 3: patterns for the commonest live credentials. Short on purpose; the file scan is the main

@@ -13,18 +13,28 @@ EMBEDDED_KINDS = {"function", "method", "class", "module", "research_entry"}  # 
 RRF_K = 60  # from the RRF paper; not tuned
 
 
+MISSING = 'Embeddings are on in settings, but fastembed is not installed. Run: pip install "code-recycle[embed]"'
+
+
 class EmbeddingsUnavailable(RuntimeError):
     """Embeddings are switched on in settings but fastembed isn't installed."""
+
+
+def model_cache():
+    """Where the model is kept. fastembed's own default is the system temp folder, which is emptied on
+    restart, so the model would download again (found by a Gemini review, 2026-12-06). FASTEMBED_CACHE_PATH
+    still wins if the user set it."""
+    import os
+    from pathlib import Path
+    return os.environ.get("FASTEMBED_CACHE_PATH") or str(Path.home() / ".cache" / "code_recycle" / "models")
 
 
 def load_model(name):
     try:
         from fastembed import TextEmbedding  # imported here, so keyword-only installs never need it
     except ImportError:
-        raise EmbeddingsUnavailable(
-            'Embeddings are on in settings, but fastembed is not installed. Run: pip install "code-recycle[embed]"'
-        )
-    return TextEmbedding(model_name=name)  # downloads the model on first use, then works offline
+        raise EmbeddingsUnavailable(MISSING)
+    return TextEmbedding(model_name=name, cache_dir=model_cache())  # downloads once, then works offline
 
 
 def piece_text(name, text, taught="", where="", code=""):

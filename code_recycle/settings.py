@@ -32,7 +32,7 @@ EXAMPLE = """\
 folders = ["~/projects"]          # folders to search; each one is indexed separately
 # include = ["*.py", "*.md"]      # file types to index; leave out to use the built-in list of code and text types
 skip = ["node_modules/", "*.min.js", "data/"]  # gitignore-style patterns, relative to each folder
-use_gitignore = true              # also honour the .gitignore at the top of each folder
+use_gitignore = true              # also honour .gitignore files, including those in sub-folders
 max_file_kb = 1024                # bigger files are skipped and listed in the index report
 index_path = ".code_recycle/index.db"  # where the index is stored
 
@@ -60,7 +60,7 @@ class SettingsError(ValueError):
 class Settings:
     folders: list[Path]  # absolute folders to index
     skip: list[str] = field(default_factory=list)  # extra gitignore-style skip patterns
-    use_gitignore: bool = True  # honour each folder's top-level .gitignore
+    use_gitignore: bool = True  # honour .gitignore files, at the top and in sub-folders
     max_file_kb: int = 1024  # size limit per file, in kilobytes
     index_path: Path = Path(".code_recycle/index.db")  # absolute path of the index file
     no_suggest_from: list[str] = field(default_factory=list)  # results never come from here
@@ -81,8 +81,10 @@ def _str_list(value, name):
 def _resolve(raw, base):
     # Expand ~ and make a relative path relative to the settings file, not the working directory,
     # because an MCP host starts the tool from its own working directory
+    # Always resolve, so a folder reached through a link matches the resolved from_path in search
+    # (found by a Gemini review, 2026-12-06: the no_suggest_into rule silently switched off)
     p = Path(raw).expanduser()
-    return p if p.is_absolute() else (base / p).resolve()
+    return (p if p.is_absolute() else base / p).resolve()
 
 
 def load(path):

@@ -50,31 +50,41 @@ def search(settings, text, from_path=None, limit=5):
     q = to_query(text)
     if not q:
         return Answer([], "The search had no usable words.")
+    blocked_from = GitIgnoreSpec.from_lines(settings.no_suggest_from)
+    into_spec = GitIgnoreSpec.from_lines(settings.no_suggest_into)
+    protected = _protected_area(settings, from_path, into_spec)
+    # With a reuse rule on, the rule must see every match, not just the best POOL: otherwise a
+    # protected folder's own code ranked below 200 matches elsewhere is never found (Gemini review,
+    # 2026-12-06). Rows are then read one at a time and only until the results are full.
+    rules_on = protected is not None or bool(settings.no_suggest_from)
     con = index.connect(settings)
     try:
         keyword = con.execute(
             f"SELECT rowid FROM chunks WHERE chunks MATCH ? ORDER BY bm25(chunks, {', '.join(map(str, WEIGHTS))}) LIMIT ?",
-            (q, POOL),
+            (q, -1 if rules_on else POOL),  # LIMIT -1 means no limit in SQLite
         ).fetchall()
         order = [r for (r,) in keyword]
         if settings.embed_model:
             order = embed.fuse(order, _meaning(con, settings, text))  # keyword and meaning, combined by RRF
-        order = order[:POOL]
-        found = {}
-        for rid in order:
-            found[rid] = con.execute(
-                "SELECT label, path, url, taught, place, code, body, kind, folder, start, end FROM chunks WHERE rowid = ?",
-                (rid,)).fetchone()
-        rows = [found[r] for r in order]
+        if not rules_on:
+            order = order[:POOL]
+        out, hidden = _apply_rules(con, order, blocked_from, protected, limit)
     finally:
         con.close()
+    note = ""
+    if hidden:
+        note = (f"At least {hidden} matches exist outside this folder, but the no_suggest_into rule says not to "
+                f"suggest them here.")
+    return Answer(out, note)
 
-    blocked_from = GitIgnoreSpec.from_lines(settings.no_suggest_from)
-    into_spec = GitIgnoreSpec.from_lines(settings.no_suggest_into)
-    protected = _protected_area(settings, from_path, into_spec)
 
+def _apply_rules(con, order, blocked_from, protected, limit):
+    """Read ranked rows one at a time, apply the reuse rules, drop identical copies, withhold secrets."""
     out, hidden, seen = [], 0, set()
-    for name, path, url, taught, place, code, body, kind, folder, start, end in rows:
+    for rid in order:
+        name, path, url, taught, place, code, body, kind, folder, start, end = con.execute(
+            "SELECT label, path, url, taught, place, code, body, kind, folder, start, end FROM chunks WHERE rowid = ?",
+            (rid,)).fetchone()
         # Rules first, then de-duplication: a blocked copy must never hide an allowed one
         if blocked_from.match_file(path):
             continue  # never suggested from here, and not counted: the user asked for silence
@@ -87,15 +97,11 @@ def search(settings, text, from_path=None, limit=5):
         r = Result(path, folder, int(start), int(end), kind, name, url, place, taught, code or _first_lines(body))
         r.withheld = sorted({hit for t in (r.snippet, r.url, r.where, r.taught, r.name) for hit in secret_check.scan_text(t)})
         if r.withheld:
-            r.snippet = r.url = r.where = r.taught = ""  # fail closed: show only where it is, not what it says
+            r.snippet = r.url = r.where = r.taught = r.name = ""  # fail closed: show only where it is, not what it says
         out.append(r)
         if len(out) == limit:
             break
-    note = ""
-    if hidden:
-        note = (f"{hidden} matches exist outside this folder, but the no_suggest_into rule says not to "
-                f"suggest them here.")
-    return Answer(out, note)
+    return out, hidden
 
 
 _vector_cache = {}  # index file -> (modified time, rowids, matrix, model), so vectors load once per server
@@ -103,7 +109,10 @@ _vector_cache = {}  # index file -> (modified time, rowids, matrix, model), so v
 
 def _meaning(con, settings, text):
     """Rowids ranked by closeness in meaning to the query."""
-    import numpy as np
+    try:
+        import numpy as np  # comes with the [embed] extra
+    except ImportError:
+        raise embed.EmbeddingsUnavailable(embed.MISSING)  # a clear message, not a raw import error
     try:
         stored = con.execute("SELECT value FROM meta WHERE key = 'embed_model'").fetchone()
     except __import__("sqlite3").OperationalError:

@@ -7,8 +7,9 @@ import os  # the folder the host started the server in
 
 from mcp.server import MCPServer  # the SDK's server class
 from mcp.server.mcpserver.exceptions import ToolError  # a clean error the client can show
+from mcp.types import ToolAnnotations  # tells clients the tool only reads, so they needn't ask each time
 
-from . import index, search, settings as settings_mod
+from . import embed, index, search, settings as settings_mod
 
 
 def build_server(settings_path):
@@ -16,7 +17,8 @@ def build_server(settings_path):
     s = settings_mod.load(settings_path)
     mcp = MCPServer("code_recycle")
 
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False,
+                                          idempotent_hint=True, open_world_hint=False))
     def search_own_work(query: str, from_path: str = "", limit: int = 5) -> str:
         """Search the user's own code and verified research sources before searching the web.
 
@@ -35,7 +37,7 @@ def build_server(settings_path):
             # Hosts start the server in the project's folder, so that's the safe default when the
             # caller doesn't say: a rule like no_suggest_into still applies if from_path is left out
             answer = search.search(s, query, from_path=from_path or os.getcwd(), limit=limit)
-        except index.IndexBuildError as e:
+        except (index.IndexBuildError, embed.EmbeddingsUnavailable) as e:
             raise ToolError(str(e))
         return search.format_answer(answer)
 

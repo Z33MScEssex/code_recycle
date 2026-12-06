@@ -34,6 +34,19 @@ def _spec(lines):
     return GitIgnoreSpec.from_lines(lines)  # compile once, match many times
 
 
+class _Ignored:
+    """Matches a path against every .gitignore above it, each read relative to its own folder.
+
+    Simplification (original applied work): a match in any of them ignores the file, so a deeper
+    "!pattern" can't bring back a file that a higher .gitignore left out."""
+
+    def __init__(self, ignores):
+        self.ignores = ignores
+
+    def match_file(self, rel):
+        return any(rel.startswith(p) and spec.match_file(rel[len(p):]) for p, spec in self.ignores)
+
+
 def _is_binary(path):
     # Original rule: a zero byte in the first 8 KB means it isn't text worth searching
     with open(path, "rb") as f:
@@ -51,14 +64,17 @@ def walk(settings):
     include = _spec(settings.include)  # file types worth indexing
     candidates = []  # (folder, relative path, full path, needs a secret scan), in walk order
     for folder in settings.folders:
-        gitignore = _spec([])  # empty unless the folder has its own .gitignore
-        gi = folder / ".gitignore"
-        if settings.use_gitignore and gi.is_file():
-            with open(gi, encoding="utf-8", errors="replace") as f:
-                gitignore = _spec(f)  # a file object works as the list of lines
+        ignores = []  # (folder prefix, spec) for every .gitignore met so far on the way down
+        gitignore = _Ignored(ignores)
         for root, dirs, names in os.walk(folder):
             rel_root = Path(root).relative_to(folder).as_posix()  # posix slashes, so patterns match on Windows too
             prefix = "" if rel_root == "." else rel_root + "/"
+            gi = Path(root) / ".gitignore"
+            if settings.use_gitignore and gi.is_file():
+                # Each project inside a folder like ~/projects has its own .gitignore, and its patterns
+                # apply below it (found by a Gemini review, 2026-12-06; only the top one was read before)
+                with open(gi, encoding="utf-8", errors="replace") as f:
+                    ignores.append((prefix, _spec(f)))  # a file object works as the list of lines
             # Prune skipped folders here so os.walk never goes inside them. Patterns ending in "/"
             # only match folders, so each name is tested with a trailing slash.
             kept = []
@@ -101,13 +117,18 @@ def _cheap_check(full, rel, settings, user_skip, gitignore, include):
         return "file type not included"
     if full.is_symlink():
         return "symbolic link"  # a link could point outside the folder the user chose
-    size = full.stat().st_size
-    if size > settings.max_file_kb * 1024:
-        return f"over {settings.max_file_kb} KB"
-    if size == 0:
-        return "empty"
-    if _is_binary(full):
-        return "binary"
+    if not full.is_file():
+        return "not a regular file"  # a pipe or device: opening it could wait forever
+    try:
+        size = full.stat().st_size
+        if size > settings.max_file_kb * 1024:
+            return f"over {settings.max_file_kb} KB"
+        if size == 0:
+            return "empty"
+        if _is_binary(full):
+            return "binary"
+    except OSError:
+        return "unreadable"  # one locked file is skipped and reported, not fatal (Gemini review, 2026-12-06)
     return None
 
 

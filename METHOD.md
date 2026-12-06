@@ -45,3 +45,6 @@ prove.
 - Leak checks: the CodeSearchNet test was re-run with the docstring deliberately left in the code
   (MRR 0.988, against 0.797) to prove that removing it works, and with function names hidden (0.763)
   to show the result doesn't rest on names alone.
+  Correction, 2026-12-06 (found by a Gemini review): that second check emptied only the name column.
+  The `def` line inside the code still held the name, so it doesn't prove the result is free of
+  names. It only shows the name column's extra weight isn't what carries the score.

@@ -19,7 +19,7 @@ MAX_SECTION_LINES = 200  # a longer Markdown section is cut into windows
 @dataclass
 class Chunk:
     path: str  # file path relative to its indexed folder
-    kind: str  # function, method, class, module, research_entry, section or text
+    kind: str  # function, method, class, module, top_level, research_entry, section or text
     name: str  # function or class name, heading text, or "" for plain text
     start: int  # first line, counting from 1
     end: int  # last line, inclusive
@@ -51,12 +51,37 @@ def python_chunks(path, text):
         out.append(Chunk(path, "module", path.rsplit("/", 1)[-1], first.lineno, first.end_lineno,
                          _lines(lines, first.lineno, first.end_lineno)))
     _visit(tree, path, lines, out, inside_class=None)
+    if out:
+        out += _module_code(tree, path, lines, skip_first=bool(doc))
     return out or text_chunks(path, text)  # a file of plain statements still gets indexed
+
+
+DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+# Blocks whose bodies can hold a def or class, e.g. "try: import ujson / except ImportError: def loads"
+BLOCKS = (ast.If, ast.Try, ast.ExceptHandler, ast.With, ast.AsyncWith) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
+
+
+def _module_code(tree, path, lines, skip_first):
+    """Top-level code that isn't a def or class (constants, tables, a __main__ block), one chunk per run
+    of neighbouring statements. Before 2026-12-06 this code was never indexed (Gemini review)."""
+    out, run = [], []
+    body = tree.body[1:] if skip_first else tree.body  # the docstring already has its own chunk
+    for node in body + [None]:  # None closes the last run
+        if node is None or isinstance(node, DEFS):
+            if run:
+                start, end = run[0].lineno, run[-1].end_lineno
+                out.append(Chunk(path, "top_level", path.rsplit("/", 1)[-1], start, end, _lines(lines, start, end)))
+            run = []
+        else:
+            run.append(node)
+    return out
 
 
 def _visit(node, path, lines, out, inside_class):
     for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(child, BLOCKS):
+            _visit(child, path, lines, out, inside_class)  # a def inside "if" or "try" is still a def
+        elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
             start = _start_with_decorators(child)
             name = f"{inside_class}.{child.name}" if inside_class else child.name
             kind = "method" if inside_class else "function"
@@ -72,6 +97,10 @@ def _visit(node, path, lines, out, inside_class):
             summary = _lines(lines, start, max(start, header_end))
             if doc:
                 summary += "\n" + doc
+            # Fields and constants in the class body (dataclass fields, Enum members), not methods
+            for c in child.body:
+                if isinstance(c, (ast.Assign, ast.AnnAssign)):
+                    summary += "\n" + _lines(lines, c.lineno, c.end_lineno)
             if methods:
                 summary += "\nmethods: " + ", ".join(methods)
             out.append(Chunk(path, "class", child.name, start, child.end_lineno, summary))
@@ -137,7 +166,9 @@ def research_fields(body):
         m = None if in_fence else FIELD.match(line)
         if m:
             key = FIELD_KEYS[m.group(1)]
-            fields[key] = m.group(2).strip()
+            # A second label of the same kind adds to the first (95 of 445 real entries have two URL
+            # lines; the second used to replace the first, Gemini review 2026-12-06)
+            fields[key] = (fields[key] + "\n" if fields.get(key) else "") + m.group(2).strip()
         elif key and (in_fence or not HEADING.match(line)):
             fields[key] = fields[key] + "\n" + line if fields[key] else line  # a field runs on until the next label
     out = {k: v.strip() for k, v in fields.items()}

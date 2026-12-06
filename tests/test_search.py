@@ -80,6 +80,18 @@ def test_a_secret_that_reaches_a_result_is_withheld(built, monkeypatch):
     assert (r.path, r.start) == ("shared/http.py", 1)  # still says where it is
 
 
+def test_a_secret_in_the_name_is_not_printed(built):
+    _, s = built('[secrets]\nallow = ["shared/http.py"]\n')
+    # A key inside a chunk's name (a heading or symbol) must be withheld like any other field
+    con = __import__("sqlite3").connect(s.index_path)
+    con.execute("UPDATE chunks SET label = ? WHERE name = 'fetch_json'", (f"fetch_json {FAKE_AWS}",))  # label is the shown name
+    con.commit(); con.close()
+    ans = search.search(s, "fetch json")
+    r = [x for x in ans.results if x.path == "shared/http.py"][0]
+    assert r.withheld == ["AWS access key"] and r.name == ""
+    assert FAKE_AWS not in search.format_answer(ans)
+
+
 def test_punctuation_cannot_break_the_query(built):
     _, s = built()
     assert isinstance(search.search(s, 'url" OR (json AND "').results, list)

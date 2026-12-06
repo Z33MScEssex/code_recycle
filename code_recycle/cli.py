@@ -7,7 +7,7 @@ import os  # the CODE_RECYCLE_SETTINGS environment variable
 import sys  # exit codes and error output
 from pathlib import Path  # paths that work on every platform
 
-from . import __version__, files, index, search, settings as settings_mod
+from . import __version__, embed, files, index, search, secret_check, settings as settings_mod
 
 DEFAULT_NAME = "code_recycle.toml"
 
@@ -59,7 +59,7 @@ def main(argv=None):
         elif a.command == "serve":
             from .server import build_server  # imported here so the other commands don't need the MCP SDK loaded
             build_server(path).run()  # blocks, speaking MCP over stdin and stdout
-    except (settings_mod.SettingsError, index.IndexBuildError) as e:
+    except (settings_mod.SettingsError, index.IndexBuildError, embed.EmbeddingsUnavailable, secret_check.ScannerBroken) as e:
         print(f"code-recycle: {e}", file=sys.stderr)
         return 2
     return 0

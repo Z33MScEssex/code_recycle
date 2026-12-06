@@ -100,8 +100,11 @@ switched off and marked experimental: [results/prereg_embeddings.md](results/pre
 
 ## Privacy and secrets
 
-- Nothing leaves your machine. There are no network calls, unless you switch on the experimental
-  embeddings, which download a model once.
+- code_recycle itself makes no network calls, unless you switch on the experimental embeddings,
+  which download a model once.
+- Results go wherever your AI assistant sends them. With a cloud assistant like Claude Code or
+  Codex, every result it gets back goes to that company's servers, the same as any file it reads.
+  If code must not leave the machine, use the command line or a local model.
 - Files named like secrets (`.env`, `*.pem`, `id_rsa` and others) are never opened.
 - Every other file is scanned with [detect-secrets](https://github.com/Yelp/detect-secrets) before
   it's indexed. A flagged file is skipped and listed in the index report. If you've checked it's
